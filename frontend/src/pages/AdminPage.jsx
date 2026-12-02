@@ -6,6 +6,8 @@ import ProductsList from "../components/ProductsList";
 import AnalyticsTab from "../components/AnalyticsTab";
 import { motion } from "framer-motion";
 
+
+// admin page, has admin features for managing products and viewing analytics
 const tabs = [
     {id: "create", label: "Create Product", icon: PlusCircle },
     {id: "products", label: "Products", icon: ShoppingBasket },

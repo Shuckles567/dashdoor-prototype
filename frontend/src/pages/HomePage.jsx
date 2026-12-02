@@ -2,7 +2,7 @@ import CategoryItem from '../components/CategoryItem';
 import { useProductStore } from '../stores/useProductStore';
 import { useEffect } from "react";
 import FeaturedProducts from "../components/FeaturedProducts";
-
+// homepage, that's really it, shows everything.
 const categories = [
     { href: "/double door", name: "Double Door", imageUrl:"/double door.png"},
     { href: "/fancy door", name: "Fancy Door", imageUrl:"/fancy door.png"},

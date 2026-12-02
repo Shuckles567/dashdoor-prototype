@@ -4,7 +4,7 @@ import { motion } from "framer-motion";
 import { PlusCircle, Upload, Loader } from "lucide-react";
 
 const categories =["oak door", "fancy door", "hemlock door", "weird door", "double door", "regular door"]
-
+// allows the creation of products by a form with fields for name, description, price, category, and an image upload option
 const CreateProductForm = () => {
     const [newProduct, setNewProduct] = useState({
         name: "",

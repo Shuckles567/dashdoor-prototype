@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import axios from "../lib/axios";
 import { toast } from "react-hot-toast";
-
+// store for managing the user's shopping cart and related actions
 export const useCartStore = create((set, get) => ({
 	cart: [],
 	coupon: null,

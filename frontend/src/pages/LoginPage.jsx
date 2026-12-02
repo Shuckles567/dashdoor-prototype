@@ -3,7 +3,7 @@ import { useUserStore } from "../stores/useUserStore";
 import { motion } from "framer-motion";
 import { Link } from "react-router-dom";
 import { LogIn, Mail, Lock, ArrowRight, Loader } from "lucide-react";
-
+// login page, self-explanatory, user has an account (or admin) and logs in to start buying/shopping
 const LoginPage = () => {
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");

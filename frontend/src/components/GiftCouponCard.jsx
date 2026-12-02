@@ -2,7 +2,7 @@ import { motion } from 'framer-motion';
 import { useState } from 'react';
 import { useCartStore } from '../stores/useCartStore';
 
-
+// hypothetically if the user had a coupon then this should reduce the price if applied
 const GiftCouponCard = () => {
     const [userInputCode, setUserInputCode] = useState('');
         const {coupon, isCouponApplied, applyCoupon, getMyCoupon, removeCoupon} = useCartStore();

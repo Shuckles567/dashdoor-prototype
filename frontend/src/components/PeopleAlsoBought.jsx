@@ -3,6 +3,7 @@ import ProductCard from "./ProductCard";
 import axios from '../lib/axios';
 import toast from 'react-hot-toast';
 
+// generalizes purchased doors and shows what doors people bought and recommends them to user (hopefully)
 const PeopleAlsoBought = () => {
     const [recommendations, setRecommendataions] = useState([])
     const [isLoading,setIsLoading] = useState(true)

@@ -2,6 +2,7 @@ import { motion } from "framer-motion";
 import { Trash, Star } from "lucide-react";
 import { useProductStore } from "../stores/useProductStore";
 
+// displays a list of products in a table format, allowing admin to delete products and toggle their featured status
 const ProductsList = () => {
     const { deleteProduct, toggleFeaturedProduct, products } = useProductStore();
     
@@ -90,6 +91,14 @@ const ProductsList = () => {
                                         >
                                             <Star className="h-5 w-5" />
                                     </button>
+							    </td>
+							    <td className='px-6 py-4 whitespace-nowrap text-sm font-medium'>
+								    <button
+								        onClick={() => deleteProduct(product._id)}
+								        className='text-red-400 hover:text-red-300'
+								    >
+								        <Trash className='h-5 w-5' />
+                                </button>
                             </td>
                         </tr>
                     ))}

@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { useProductStore } from "../stores/useProductStore";
 import { useParams } from "react-router-dom";
 
+// the category page itself, shows all products in the specified category
 const CategoryPage = () => {
     const { fetchProductsByCategory, products } = useProductStore();
 

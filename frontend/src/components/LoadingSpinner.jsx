@@ -1,3 +1,4 @@
+// all this does is create a loading spinner so users aren't left with a blank screen while content is loading
 const LoadingSpinner = () => {
   return (
     <div className='flex items-center justify-center min-h-screen bg-white'>

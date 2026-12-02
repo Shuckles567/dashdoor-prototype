@@ -4,6 +4,8 @@ import axios from "../lib/axios";
 import { Users, Package, ShoppingCart, DollarSign } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 
+
+// displays the analytics of users, products, sales, and revenue in a tabular and graphical format
 const AnalyticsTab = () => {
     const [anaylticsData, setAnaylticsData] = useState({
         users: 0,

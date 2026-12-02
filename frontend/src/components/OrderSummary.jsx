@@ -5,7 +5,7 @@ import { MoveRight } from "lucide-react";
 import { loadstripe } from "@stripe/stripe-js";
 import axios from "../lib/axios";
 
-const stripePromise = loadtripe (); //put key between stripe key ()
+const stripePromise = loadstripe(); // put your Stripe publishable key between the parentheses
 
 const OrderSummary = () => {
     const {total, subtotal, coupon, isCouponApplied, cart } = useCartStore;

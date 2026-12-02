@@ -2,6 +2,7 @@ import { XCircle, ArrowLeft } from "lucide-react";
 import { motion } from "framer-motion";
 import { Link } from "react-router-dom";
 
+// page for cancelled purchases, informs the user that their order has been cancelled and provides a link to return to the shop
 const PurchaseCancelPage = () => {
     return (
         <div className='min-h-screen flex items-center justify-center px-4'>

@@ -2,9 +2,10 @@ import { ShoppingCart, UserPlus, LogIn, LogOut, Lock } from "lucide-react"
 import { Link } from "react-router-dom";
 import { useUserStore } from "../stores/useUserStore";
 import { useCartStore } from "../stores/useCartStore";
-
+// navigation bar, shows buttons and where is what, including links to home, cart, admin dashboard, and user login/logout options
 const Navbar = () => {
     const {user, logout} = useUserStore();
+    // ignore the comments below, this was just so i could access the admin dashboard without being an actual admin to see if my changes worked
     // remove adminpreview/canAccessAdmin and return to isAdmin
     const isAdmin = user?.role === "admin"; 
     // const adminPreview = true;

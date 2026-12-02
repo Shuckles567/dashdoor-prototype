@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-
+// displays a single category item with an image, name, and a link to the category page
 const CategoryItem = ({category}) => {
     return (
         <div className='relative overflow-hidden h-96 w-full rounded-lg group'>

@@ -4,6 +4,8 @@ import { UserPlus, Mail, Lock, User, ArrowRight, Loader } from "lucide-react";
 import { motion } from "framer-motion";
 import { useUserStore } from "../stores/useUserStore";
 
+
+// signup, self-explanatory, user has no account? they make one.
 const SignUpPage = () => {
 const [formData, setFormData] = useState({
     name: "",

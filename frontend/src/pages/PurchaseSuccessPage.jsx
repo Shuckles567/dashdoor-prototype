@@ -1,9 +1,12 @@
 import { CheckCircle } from "lucide-react";
 import { useEffect, useState } from "react";
+import axiosInstance from "../api/axiosInstance";
+import Confetti from "react-confetti";
+import { HandHeart, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useCartStore } from "../stores/useCartStore";
 
-
+// opposite of purchase cancel, tells the user their order is successful and provides a link to continue shopping
 const PurchaseSuccessPage = () => {
     const [isProcessing, setIsProcessing] = useState(true);
     const {clearCart} = useCartStore();

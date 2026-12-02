@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import toast from "react-hot-toast";
 import axios from "../lib/axios";
-
+// store for managing products and related actions
 export const useProductStore = create((set) => ({
 	products: [],
 	loading: false,

@@ -7,7 +7,7 @@ import { ShoppingCart } from "lucide-react";
 
 const CartPage = () => {
   const { cart } = useCartStore();
-
+// page for the cart and whatever user put inside it
 return (
     <div className='py-8 md:py-16'>
         <div className='mx-auo max-w-screen-xl px-4 2xl:px-0'>

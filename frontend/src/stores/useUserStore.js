@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import axios from "../lib/axios";
 import { toast } from "react-hot-toast";
-
+// store for managing user authentication and related actions
 export const useUserStore = create((set, get) => ({
 	user: null,
 	loading: false,
