@@ -1,45 +1,41 @@
-import toast from "react-hot-toast";
-import { ShoppingCart } from "lucide-react";
-import { useUserStore } from "../stores/useUserStore";
-import { useCartStore } from "../stores/useCartStore";
+import { useState } from "react";
+import { Heart, Plus } from "lucide-react";
+import { formatCurrency } from "../data";
 
-const ProductCard = ({ product }) => {
-	const { user } = useUserStore();
-	const { addToCart } = useCartStore();
-	const handleAddToCart = () => {
-		if (!user) {
-			toast.error("Please login to add products to cart", { id: "login" });
-			return;
-		} else {
-			// add to cart
-			addToCart(product);
-		}
-	};
+function ProductCard({ product, onAdd }) {
+	const [liked, setLiked] = useState(false);
 
 	return (
-		<div className='flex w-full relative flex-col overflow-hidden rounded-lg border border-gray-700 shadow-lg'>
-			<div className='relative mx-3 mt-3 flex h-60 overflow-hidden rounded-xl'>
-				<img className='object-cover w-full' src={product.image} alt='product image' />
-				<div className='absolute inset-0 bg-black bg-opacity-20' />
-			</div>
-
-			<div className='mt-4 px-5 pb-5'>
-				<h5 className='text-xl font-semibold tracking-tight text-white'>{product.name}</h5>
-				<div className='mt-2 mb-5 flex items-center justify-between'>
-					<p>
-						<span className='text-3xl font-bold text-emerald-400'>${product.price}</span>
-					</p>
-				</div>
+		<article className="product-card">
+			<div className="product-image-wrap">
+				<img src={product.image} alt={product.name} className="product-image" loading="lazy" />
+				{product.badge && <span className="product-badge">{product.badge}</span>}
 				<button
-					className='flex items-center justify-center rounded-lg bg-emerald-600 px-5 py-2.5 text-center text-sm font-medium
-					 text-white hover:bg-emerald-700 focus:outline-none focus:ring-4 focus:ring-emerald-300'
-					onClick={handleAddToCart}
+					className={`product-wishlist ${liked ? "product-wishlist-active" : ""}`}
+					onClick={() => setLiked((current) => !current)}
+					aria-label={liked ? `Remove ${product.name} from wishlist` : `Add ${product.name} to wishlist`}
 				>
-					<ShoppingCart size={22} className='mr-2' />
-					Add to cart
+					<Heart size={17} fill={liked ? "currentColor" : "none"} />
 				</button>
 			</div>
-		</div>
+			<div className="product-details">
+				<div className="product-meta">
+					<span>{product.categoryLabel}</span>
+					<span>{product.color}</span>
+				</div>
+				<h3>{product.name}</h3>
+				<div className="product-bottom-row">
+					<div className="price-row">
+						<span className="product-price">{formatCurrency(product.price)}</span>
+						{product.compareAt && <span className="product-compare">{formatCurrency(product.compareAt)}</span>}
+					</div>
+					<button className="add-product-button" onClick={() => onAdd(product)} aria-label={`Add ${product.name} to cart`}>
+						<Plus size={18} />
+					</button>
+				</div>
+			</div>
+		</article>
 	);
-};
+}
+
 export default ProductCard;
