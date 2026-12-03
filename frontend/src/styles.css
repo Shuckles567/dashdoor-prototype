@@ -479,7 +479,7 @@ img { display: block; max-width: 100%; }
 	.category-tile-1 { grid-column: span 2; min-height: 435px; }
 	.category-tile-4 { grid-column: span 1; }
 	.category-tile-description { display: none; }
-	.product-grid, .product-grid-compact { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 37px; }
+	.product-grid, .product-grid-compact { grid-template-columns: repeat(auto-fit, minmax(min(100%,220px), 1fr)); row-gap: clamp(12px, 2vw, 20px); }
 	.product-grid-featured .product-card:nth-child(n+3) { display: none; }
 	.editorial-banner { grid-template-columns: 1fr; min-height: auto; margin-top: 90px; }
 	.editorial-banner-image { height: 330px; }
