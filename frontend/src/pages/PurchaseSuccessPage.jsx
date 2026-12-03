@@ -1,6 +1,6 @@
 import { CheckCircle, HandHeart, ArrowRight } from "lucide-react";
 import { useEffect, useState } from "react";
-import { axiosInstance } from ../api/axiosInstance";
+import axios from "../lib/axios";
 import Confetti from "react-confetti";
 import { Link } from "react-router-dom";
 import { useCartStore } from "../stores/useCartStore";
