@@ -43,13 +43,13 @@ function Footer() {
 	);
 }
 
-function AdminAccess({ isDemo, authReady, user, children }) {
+function AdminAccess({authReady, user, children }) {
 	const location = useLocation();
-	if (!isDemo && !authReady) {
+	if (!authReady) {
 		return <div className="page-container route-loading"><LoaderCircle className="spin" size={26} /><span>Checking admin access</span></div>;
 	}
-	if (!isDemo && !user) return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
-	if (!isDemo && user?.role !== "admin") {
+	if (!user) return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
+	if (user?.role !== "admin") {
 		return (
 			<div className="page-container access-denied">
 				<LockKeyhole size={32} />
@@ -467,9 +467,9 @@ function App() {
 					<Route path="/cart" element={<CartPage cart={cart} recommendations={recommendations} coupon={coupon} giftCard={giftCard} onUpdateQuantity={updateQuantity} onRemove={removeFromCart} onApplyCoupon={applyCoupon} onApplyGiftCard={applyGiftCard} onCheckout={checkout} onAdd={addToCart} isCheckingOut={isCheckingOut} />} />
 					<Route path="/login" element={<AuthPage mode="login" onAuthenticate={authenticate} />} />
 					<Route path="/signup" element={<AuthPage mode="signup" onAuthenticate={authenticate} />} />
-					<Route path="/admin" element={<AdminAccess isDemo={IS_DEMO} authReady={authReady} user={user}><AdminPage products={catalog} onCreateProduct={createProduct} onDeleteProduct={deleteProduct} onToggleFeatured={toggleFeaturedProduct} analytics={analytics} onIssueGiftCard={issueGiftCard} giftCards={giftCards} isLive={!IS_DEMO} /></AdminAccess>} />
-					<Route path="/purchase-success" element={<OrderStatusPage status="success" onVerified={paymentVerified} isDemo={IS_DEMO} />} />
-					<Route path="/purchase-cancel" element={<OrderStatusPage status="cancel" isDemo={IS_DEMO} />} />
+					<Route path="/admin" element={<AdminAccess authReady={authReady} user={user}><AdminPage products={catalog} onCreateProduct={createProduct} onDeleteProduct={deleteProduct} onToggleFeatured={toggleFeaturedProduct} analytics={analytics} onIssueGiftCard={issueGiftCard} giftCards={giftCards} isLive={!IS_DEMO} /></AdminAccess>} />
+					<Route path="/purchase-success" element={<OrderStatusPage status="success" onVerified={paymentVerified}/>} />
+					<Route path="/purchase-cancel" element={<OrderStatusPage status="cancel"/>} />
 					<Route path="*" element={<NotFoundPage />} />
 				</Routes>
 			</main>
