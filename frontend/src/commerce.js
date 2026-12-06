@@ -8,12 +8,20 @@ export function unwrapProducts(payload) {
 	return [];
 }
 
+export function databaseProductId(product) {
+	for (const value of [product?._id, product?.id]) {
+		if (typeof value === "string" && /^[a-f0-9]{24}$/i.test(value)) return value.toLowerCase();
+	}
+	return null;
+}
+
 export function normalizeProduct(product) {
 	const category = categoryMap[product.category] || {};
+	const mongoId = databaseProductId(product);
 	return {
 		...product,
-		id: product.id || product._id,
-		_id: product._id || product.id,
+		id: mongoId || product.id || product._id,
+		_id: mongoId || product._id || product.id,
 		categoryLabel: product.categoryLabel || category.name || product.category || "Doors",
 		color: product.color || "Made to order",
 		image: product.image || category.image || "/door-exterior.svg",

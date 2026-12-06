@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { ArrowRight, ArrowUpRight, Instagram, LoaderCircle, LockKeyhole, MapPin } from "lucide-react";
+import { ArrowUpRight, Instagram, LoaderCircle, MapPin } from "lucide-react";
 import { storefrontApi } from "./api";
 import QuestionAssistant from "./components/QuestionAssistant";
 import SiteHeader from "./components/SiteHeader";
 import Toast from "./components/Toast";
-import { createDemoAnalytics, normalizeCart, normalizeProduct, normalizeProducts, randomRecommendations } from "./commerce";
+import { databaseProductId, normalizeCart, normalizeProduct, normalizeProducts, randomRecommendations } from "./commerce";
 import { products as seedProducts } from "./data";
 import AboutPage from "./pages/AboutPage";
 import AdminPage from "./pages/AdminPage";
@@ -43,23 +43,13 @@ function Footer() {
 	);
 }
 
-function AdminAccess({authReady, user, children }) {
+function AdminAccess({ authReady, user, canAccessStudio, children }) {
 	const location = useLocation();
 	if (!authReady) {
 		return <div className="page-container route-loading"><LoaderCircle className="spin" size={26} /><span>Checking admin access</span></div>;
 	}
 	if (!user) return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
-	if (user?.role !== "admin") {
-		return (
-			<div className="page-container access-denied">
-				<LockKeyhole size={32} />
-				<p className="eyebrow">Admin access only</p>
-				<h1>This room is<br /><em>for the studio team.</em></h1>
-				<p>Your customer account is working, but it does not have permission to manage the catalog.</p>
-				<Link className="button button-primary" to="/shop">Return to the store <ArrowRight size={16} /></Link>
-			</div>
-		);
-	}
+	if (!canAccessStudio) return <Navigate to="/shop" replace />;
 	return children;
 }
 
@@ -67,18 +57,19 @@ function App() {
 	const navigate = useNavigate();
 	const location = useLocation();
 	const toastTimer = useRef(null);
-	const [catalog, setCatalog] = useState(() => IS_DEMO ? readStorage("dashdoor-catalog", demoCatalog).map(normalizeProduct) : demoCatalog);
+	const [catalog, setCatalog] = useState(() => IS_DEMO ? readStorage("dashdoor-catalog", demoCatalog).map(normalizeProduct) : []);
 	const [cart, setCart] = useState(() => IS_DEMO ? readStorage("dashdoor-cart", []) : []);
 	const [user, setUser] = useState(() => IS_DEMO ? readStorage("dashdoor-user", null) : null);
 	const [coupon, setCoupon] = useState(() => IS_DEMO ? readStorage("dashdoor-coupon", null) : null);
 	const [giftCard, setGiftCard] = useState(() => IS_DEMO ? readStorage("dashdoor-applied-gift-card", null) : null);
 	const [giftCards, setGiftCards] = useState(() => IS_DEMO ? readStorage("dashdoor-gift-cards", initialDemoGiftCards) : []);
-	const [recommendations, setRecommendations] = useState(() => randomRecommendations(demoCatalog, cart));
-	const [analytics, setAnalytics] = useState(() => createDemoAnalytics(demoCatalog));
+	const [recommendations, setRecommendations] = useState(() => IS_DEMO ? randomRecommendations(catalog, cart) : []);
+	const [analytics, setAnalytics] = useState(null);
 	const [searchValue, setSearchValue] = useState("");
 	const [toast, setToast] = useState(null);
 	const [authReady, setAuthReady] = useState(IS_DEMO);
 	const [isCheckingOut, setIsCheckingOut] = useState(false);
+	const canAccessStudio = authReady && !IS_DEMO && user?.role === "admin";
 
 	const notify = useCallback((message, type = "success") => {
 		window.clearTimeout(toastTimer.current);
@@ -137,10 +128,11 @@ function App() {
 
 			if (!active) return;
 			if (productsResult.status === "fulfilled") {
-				const liveProducts = normalizeProducts(productsResult.value);
-				if (liveProducts.length) setCatalog(liveProducts);
+				const liveProducts = normalizeProducts(productsResult.value).filter(databaseProductId);
+				setCatalog(liveProducts);
+				if (!liveProducts.length) notify("No doors are currently available in the live catalog.", "error");
 			} else {
-				notify("The live catalog is unavailable, so sample products are showing.", "error");
+				notify("The catalog could not be loaded. Please refresh to try again.", "error");
 			}
 
 			if (profileResult.status === "fulfilled") {
@@ -162,7 +154,7 @@ function App() {
 				return;
 			}
 			try {
-				const recommended = normalizeProducts(await storefrontApi.getRecommendations());
+				const recommended = normalizeProducts(await storefrontApi.getRecommendations()).filter(databaseProductId);
 				const cartIds = new Set(cart.map((item) => item.id));
 				if (active) setRecommendations(recommended.filter((product) => !cartIds.has(product.id)));
 			} catch {
@@ -174,12 +166,7 @@ function App() {
 	}, [cart, catalog, location.pathname]);
 
 	useEffect(() => {
-		if (location.pathname !== "/admin") return undefined;
-		if (IS_DEMO) {
-			setAnalytics(createDemoAnalytics(catalog));
-			return undefined;
-		}
-		if (user?.role !== "admin") return undefined;
+		if (location.pathname !== "/admin" || !canAccessStudio) return undefined;
 		let active = true;
 		Promise.allSettled([storefrontApi.getAnalytics(), storefrontApi.getGiftCards()]).then(([analyticsResult, cardsResult]) => {
 			if (!active) return;
@@ -188,7 +175,7 @@ function App() {
 			if (cardsResult.status === "fulfilled") setGiftCards(cardsResult.value?.giftCards || cardsResult.value || []);
 		});
 		return () => { active = false; };
-	}, [catalog, location.pathname, notify, user]);
+	}, [canAccessStudio, location.pathname, notify, user, catalog]);
 
 	const cartCount = useMemo(() => cart.reduce((sum, item) => sum + item.quantity, 0), [cart]);
 
@@ -208,12 +195,22 @@ function App() {
 			navigate("/login", { state: { from: location.pathname } });
 			return;
 		}
+		const productId = databaseProductId(product);
+		if (!productId) {
+			notify("This door is unavailable to order. Please refresh the catalog.", "error");
+			return;
+		}
 		try {
-			await storefrontApi.addToCart(product.id);
-			setCart(normalizeCart(await storefrontApi.getCart()));
-			notify(`${product.name} added to your cart.`);
+			await storefrontApi.addToCart(productId);
 		} catch (error) {
 			notify(error.message, "error");
+			return;
+		}
+		try {
+			setCart(normalizeCart(await storefrontApi.getCart()));
+			notify(`${product.name} added to your cart.`);
+		} catch {
+			notify("Item added, but the cart could not be refreshed. Reload to see it.", "error");
 		}
 	};
 
@@ -360,7 +357,7 @@ function App() {
 				nextUser = {
 					name: isSignup ? form.name : form.email.split("@")[0],
 					email: form.email,
-					role: form.email.toLowerCase().startsWith("admin@") ? "admin" : "customer",
+					role: "customer",
 				};
 			} else {
 				nextUser = await (isSignup ? storefrontApi.signup({ name: form.name, email: form.email, password: form.password }) : storefrontApi.login({ email: form.email, password: form.password }));
@@ -396,6 +393,7 @@ function App() {
 			const created = IS_DEMO
 				? normalizeProduct({ ...product, id: demoId, _id: demoId })
 				: normalizeProduct(await storefrontApi.createProduct(product));
+			if (!IS_DEMO && !databaseProductId(created)) throw new Error("The server did not return the saved product ID. Refresh the catalog.");
 			setCatalog((current) => [created, ...current]);
 			notify(`${created.name} added to the catalog.`);
 			return created;
@@ -423,6 +421,7 @@ function App() {
 				setCatalog((current) => current.map((item) => item.id === id ? { ...item, isFeatured: !item.isFeatured, badge: item.isFeatured ? "" : "Featured" } : item));
 			} else {
 				const updated = normalizeProduct(await storefrontApi.toggleFeaturedProduct(id));
+				if (!databaseProductId(updated)) throw new Error("The server did not return the updated product ID. Refresh the catalog.");
 				setCatalog((current) => current.map((item) => item.id === id ? updated : item));
 			}
 			notify("Featured products updated.");
@@ -452,11 +451,9 @@ function App() {
 		setGiftCard(null);
 	};
 
-	const showAdmin = IS_DEMO || user?.role === "admin";
-
 	return (
 		<div className="app-shell">
-			<SiteHeader cartCount={cartCount} user={user} searchValue={searchValue} onSearch={handleSearch} onLogout={logout} showAdmin={showAdmin} />
+			<SiteHeader cartCount={cartCount} user={user} searchValue={searchValue} onSearch={handleSearch} onLogout={logout} showAdmin={canAccessStudio} />
 			<main className="site-main" key={location.pathname + location.search}>
 				<Routes>
 					<Route path="/" element={<HomePage products={catalog} onAdd={addToCart} />} />
@@ -467,7 +464,7 @@ function App() {
 					<Route path="/cart" element={<CartPage cart={cart} recommendations={recommendations} coupon={coupon} giftCard={giftCard} onUpdateQuantity={updateQuantity} onRemove={removeFromCart} onApplyCoupon={applyCoupon} onApplyGiftCard={applyGiftCard} onCheckout={checkout} onAdd={addToCart} isCheckingOut={isCheckingOut} />} />
 					<Route path="/login" element={<AuthPage mode="login" onAuthenticate={authenticate} />} />
 					<Route path="/signup" element={<AuthPage mode="signup" onAuthenticate={authenticate} />} />
-					<Route path="/admin" element={<AdminAccess authReady={authReady} user={user}><AdminPage products={catalog} onCreateProduct={createProduct} onDeleteProduct={deleteProduct} onToggleFeatured={toggleFeaturedProduct} analytics={analytics} onIssueGiftCard={issueGiftCard} giftCards={giftCards} isLive={!IS_DEMO} /></AdminAccess>} />
+					<Route path="/admin" element={<AdminAccess authReady={authReady} user={user} canAccessStudio={canAccessStudio}><AdminPage products={catalog} onCreateProduct={createProduct} onDeleteProduct={deleteProduct} onToggleFeatured={toggleFeaturedProduct} analytics={analytics} onIssueGiftCard={issueGiftCard} giftCards={giftCards} isLive={!IS_DEMO} /></AdminAccess>} />
 					<Route path="/purchase-success" element={<OrderStatusPage status="success" onVerified={paymentVerified}/>} />
 					<Route path="/purchase-cancel" element={<OrderStatusPage status="cancel"/>} />
 					<Route path="*" element={<NotFoundPage />} />
