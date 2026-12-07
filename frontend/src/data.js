@@ -1,3 +1,4 @@
+// This file is mock data for frontend. Real build will fetch data from the backend.
 export const categories = [
 	{
 		slug: "exterior",
