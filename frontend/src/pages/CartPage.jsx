@@ -13,6 +13,9 @@ function CartPage({
 	onRemove,
 	onApplyCoupon,
 	onApplyGiftCard,
+	onRemoveGiftCard,
+	onRemoveCoupon,
+	isGuest = false,
 	onCheckout,
 	onAdd,
 	isCheckingOut = false,
@@ -93,7 +96,7 @@ function CartPage({
 							</div>
 						</article>
 					))}
-					<div className="cart-note"><span>Good to know</span><p>Orders over $200 earn a one-time 10% coupon after payment is confirmed.</p></div>
+					{!isGuest && <div className="cart-note"><span>Good to know</span><p>Orders over $200 earn a one-time 10% coupon after payment is confirmed.</p></div>}
 				</div>
 				<aside className="summary-card" id="order-summary">
 					<p className="eyebrow">Order summary</p><h2>Your project list</h2>
@@ -104,23 +107,23 @@ function CartPage({
 						<div className="summary-total"><span>Total</span><strong>{formatCurrency(totals.total)}</strong></div>
 					</div>
 
-					<div className="promotion-stack" id="discounts">
+					{!isGuest && <div className="promotion-stack" id="discounts">
 						<div className="coupon-box">
 							<label htmlFor="coupon"><Tag size={15} /> Coupon code</label>
 							<div><input id="coupon" value={couponInput} onChange={(event) => setCouponInput(event.target.value)} placeholder="DASH10" autoComplete="off" /><button type="button" disabled={!couponInput.trim() || applying === "coupon"} onClick={() => applyCode("coupon")}>{applying === "coupon" ? "Checking…" : "Apply"}</button></div>
-							{coupon && <small>{coupon.code} applied · {totals.couponPercent}% off</small>}
+							{coupon && <small>{coupon.code} applied · {totals.couponPercent}% off <button type="button" onClick={onRemoveCoupon}>Remove coupon</button></small>}
 						</div>
 						<div className="coupon-box gift-card-box">
 							<label htmlFor="gift-card"><Gift size={15} /> Gift card</label>
 							<div><input id="gift-card" value={giftCardInput} onChange={(event) => setGiftCardInput(event.target.value)} placeholder="DD-GIFT-XXXX" autoComplete="off" /><button type="button" disabled={!giftCardInput.trim() || applying === "gift"} onClick={() => applyCode("gift")}>{applying === "gift" ? "Checking…" : "Apply"}</button></div>
-							{giftCard && <small>{formatCurrency(giftCard.balance)} available on {giftCard.code}</small>}
+							{giftCard && <small>{formatCurrency(giftCard.balance)} available on {giftCard.code} <button type="button" onClick={onRemoveGiftCard}>Remove gift card</button></small>}
 						</div>
-					</div>
+					</div>}
 
 					<button className="button button-primary checkout-button" onClick={onCheckout} disabled={isCheckingOut}>
-						{isCheckingOut ? <><LoaderCircle className="spin" size={17} /> Opening secure checkout</> : <>Continue to checkout <ArrowRight size={17} /></>}
+						{isCheckingOut ? <><LoaderCircle className="spin" size={17} /> Opening secure checkout</> : <>{isGuest ? "Check out as a guest" : "Continue to checkout"} <ArrowRight size={17} /></>}
 					</button>
-					<p className="secure-note"><CreditCard size={12} /> Secure Stripe checkout · delivery calculated at checkout</p>
+					<p className="secure-note"><CreditCard size={12} /> Secure Stripe checkout</p>
 				</aside>
 			</div>
 			<section className="cart-recommendations" id="recommendations">

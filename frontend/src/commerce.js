@@ -2,6 +2,37 @@ import { categories } from "./data";
 
 const categoryMap = Object.fromEntries(categories.map((category) => [category.slug, category]));
 
+function slugFor(value) {
+	return String(value || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+const categoryAliases = new Map();
+for (const category of categories) {
+	for (const name of [category.slug, category.name, category.shortName,
+		category.slug + " door", category.slug + " doors", category.name.replace(/s$/, "")]) {
+		categoryAliases.set(slugFor(name), category.slug);
+	}
+}
+
+export function categoryKey(value) {
+	const slug = slugFor(value);
+	return categoryAliases.get(slug) || slug;
+}
+
+export function catalogCategories(products) {
+	const choices = new Map(categories.map((category) => [category.slug, { ...category, count: 0 }]));
+	for (const product of products) {
+		const slug = categoryKey(product.category);
+		if (!slug) continue;
+		if (!choices.has(slug)) {
+			const name = slug.split("-").map((word) => word[0].toUpperCase() + word.slice(1)).join(" ");
+			choices.set(slug, { slug, shortName: name, name, count: 0 });
+		}
+		choices.get(slug).count += 1;
+	}
+	return [...choices.values()];
+}
+
 export function unwrapProducts(payload) {
 	if (Array.isArray(payload)) return payload;
 	if (Array.isArray(payload?.products)) return payload.products;
@@ -16,7 +47,7 @@ export function databaseProductId(product) {
 }
 
 export function normalizeProduct(product) {
-	const category = categoryMap[product.category] || {};
+	const category = categoryMap[categoryKey(product.category)] || {};
 	const mongoId = databaseProductId(product);
 	return {
 		...product,
@@ -48,26 +79,4 @@ export function randomRecommendations(products, cart = [], count = 4) {
 		.sort((a, b) => a.rank - b.rank)
 		.slice(0, count)
 		.map(({ product }) => product);
-}
-
-export function createDemoAnalytics(products) {
-	const dailySalesData = [
-		["Mon", 8, 4280],
-		["Tue", 11, 6940],
-		["Wed", 9, 5820],
-		["Thu", 15, 9760],
-		["Fri", 13, 8410],
-		["Sat", 19, 12840],
-		["Sun", 17, 11220],
-	].map(([date, sales, revenue]) => ({ date, sales, revenue }));
-
-	return {
-		analyticsData: {
-			users: 1284,
-			products: products.length,
-			totalSales: dailySalesData.reduce((sum, day) => sum + day.sales, 0),
-			totalRevenue: dailySalesData.reduce((sum, day) => sum + day.revenue, 0),
-		},
-		dailySalesData,
-	};
 }

@@ -5,8 +5,11 @@ const orderSchema = new mongoose.Schema(
 		user: {
 			type: mongoose.Schema.Types.ObjectId,
 			ref: "User",
-			required: true,
+			required: function () { return !this.isGuest; },
 		},
+		isGuest: { type: Boolean, default: false },
+		guestEmail: { type: String, select: false },
+		accountSettled: { type: Boolean, default: false },
 		products: [
 			{
 				product: {
