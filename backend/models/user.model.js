@@ -19,6 +19,8 @@ const userSchema = new mongoose.Schema(
 			required: [true, "Password is required"],
 			minlength: [6, "Password must be at least 6 characters long"],
 		},
+		// The redirect and Stripe webhook can finalize the same order concurrently.
+		settledCartOrders: { type: [mongoose.Schema.Types.ObjectId], default: [], select: false },
 		cartItems: [
 			{
 				quantity: {

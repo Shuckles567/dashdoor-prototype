@@ -3,27 +3,21 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { storefrontApi } from "../api";
 
-function OrderStatusPage({ status, onVerified, isDemo = false }) {
+function OrderStatusPage({ status, onVerified }) {
 	const successRoute = status === "success";
 	const location = useLocation();
-	const sessionId = new URLSearchParams(location.search).get("session_id");
+	const params = new URLSearchParams(location.search);
+	const sessionId = params.get("session_id");
+	const guest = params.get("guest") === "1";
 	const checkoutAttemptId = new URLSearchParams(location.search).get("checkout_attempt_id");
 	const attemptedSession = useRef(null);
 	const attemptedCancellation = useRef(null);
-	const [result, setResult] = useState(() => location.state?.order || null);
+	const [result, setResult] = useState(null);
 	const [phase, setPhase] = useState(successRoute ? "checking" : "cancel");
 	const [error, setError] = useState("");
 
 	const verify = async () => {
 		if (!successRoute) return;
-		if (isDemo) {
-			const demoResult = result || { orderNumber: "DD-DEMO-1001", paymentStatus: "paid", rewardCoupon: location.state?.rewardCoupon || null };
-			setResult(demoResult);
-			setPhase("paid");
-			onVerified?.(demoResult);
-			return;
-		}
-
 		if (!sessionId) {
 			setError("This confirmation link is missing its Stripe session ID.");
 			setPhase("error");
@@ -33,9 +27,9 @@ function OrderStatusPage({ status, onVerified, isDemo = false }) {
 		setPhase("checking");
 		setError("");
 		try {
-			const confirmation = await storefrontApi.confirmCheckout(sessionId);
+			const confirmation = await storefrontApi.confirmCheckout(sessionId, guest);
 			setResult(confirmation);
-			if (confirmation?.paymentStatus === "paid" || confirmation?.success) {
+			if (confirmation?.paymentStatus === "paid" && confirmation?.success === true) {
 				setPhase("paid");
 				onVerified?.(confirmation);
 			} else {
@@ -52,19 +46,19 @@ function OrderStatusPage({ status, onVerified, isDemo = false }) {
 	};
 
 	useEffect(() => {
-		const attemptKey = isDemo ? "demo" : sessionId || "missing";
+		const attemptKey = [sessionId || "missing", guest].join(":");
 		if (!successRoute || attemptedSession.current === attemptKey) return;
 		attemptedSession.current = attemptKey;
 		verify();
-	}, [isDemo, sessionId, successRoute]);
+	}, [guest, sessionId, successRoute]);
 
 	useEffect(() => {
-		if (successRoute || isDemo || !checkoutAttemptId || attemptedCancellation.current === checkoutAttemptId) return;
+		if (successRoute || !checkoutAttemptId || attemptedCancellation.current === checkoutAttemptId) return;
 		attemptedCancellation.current = checkoutAttemptId;
 		storefrontApi.cancelCheckout(checkoutAttemptId).catch(() => {
 			// Stripe expiration will release reserved promotions if this best-effort call cannot complete.
 		});
-	}, [checkoutAttemptId, isDemo, successRoute]);
+	}, [checkoutAttemptId, successRoute]);
 
 	if (!successRoute) {
 		return (
@@ -89,7 +83,7 @@ function OrderStatusPage({ status, onVerified, isDemo = false }) {
 	}
 
 	if (phase === "error") {
-		return <StatusShell isError icon={<CircleAlert size={28} />} eyebrow="Confirmation unavailable" title={<>We hit a snag.<br /><em>Your payment is safe.</em></>} copy={error || "We could not verify this order yet."} action={<><button type="button" className="button button-primary" onClick={verify}><RotateCw size={16} /> Try again</button><Link to="/shop" className="text-link">Return to the shop</Link></>} />;
+		return <StatusShell isError icon={<CircleAlert size={28} />} eyebrow="Confirmation unavailable" title={<>Order confirmation<br /><em>unavailable.</em></>} copy={error || "We could not verify this order yet."} action={<><button type="button" className="button button-primary" onClick={verify}><RotateCw size={16} /> Try again</button><Link to="/shop" className="text-link">Return to the shop</Link></>} />;
 	}
 
 	const reward = result?.rewardCoupon;
@@ -101,7 +95,7 @@ function OrderStatusPage({ status, onVerified, isDemo = false }) {
 				<div className="status-icon"><Check size={28} /></div>
 				<p className="eyebrow">DashDoor / Order received</p>
 				<h1>A good choice.<br /><em>Thank you.</em></h1>
-				<p>This test-mode payment is recorded for the demo. No physical products will be shipped.</p>
+				<p>{result?.testMode ? "Your test payment was recorded. No physical products will be shipped." : "Your payment was confirmed and your order was recorded."}</p>
 				<div className="order-detail"><span>Order number</span><strong>{orderNumber}</strong><span>Payment</span><strong>Paid</strong></div>
 				{reward?.code && (
 					<div className="reward-card">

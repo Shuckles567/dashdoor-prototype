@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { ArrowUpRight, Instagram, LoaderCircle, MapPin } from "lucide-react";
-import { storefrontApi } from "./api";
+import { checkoutKey, storefrontApi } from "./api";
 import QuestionAssistant from "./components/QuestionAssistant";
 import SiteHeader from "./components/SiteHeader";
 import Toast from "./components/Toast";
 import { databaseProductId, normalizeCart, normalizeProduct, normalizeProducts, randomRecommendations } from "./commerce";
-import { products as seedProducts } from "./data";
+import { editGuestItem, finishGuestCheckout, readGuestCart, rememberGuestCheckout } from "./guestCart";
 import AboutPage from "./pages/AboutPage";
 import AdminPage from "./pages/AdminPage";
 import AuthPage from "./pages/AuthPage";
@@ -15,19 +15,6 @@ import CatalogPage from "./pages/CatalogPage";
 import HomePage from "./pages/HomePage";
 import NotFoundPage from "./pages/NotFoundPage";
 import OrderStatusPage from "./pages/OrderStatusPage";
-
-const IS_DEMO = import.meta.env.VITE_DEMO_MODE !== "false";
-const demoCatalog = seedProducts.map(normalizeProduct);
-const initialDemoGiftCards = [{ code: "DOOR50", initialBalance: 50, balance: 50, isActive: true }];
-
-const readStorage = (key, fallback) => {
-	try {
-		const stored = window.localStorage.getItem(key);
-		return stored ? JSON.parse(stored) : fallback;
-	} catch {
-		return fallback;
-	}
-};
 
 function Footer() {
 	return (
@@ -56,400 +43,312 @@ function AdminAccess({ authReady, user, canAccessStudio, children }) {
 function App() {
 	const navigate = useNavigate();
 	const location = useLocation();
-	const toastTimer = useRef(null);
-	const [catalog, setCatalog] = useState(() => IS_DEMO ? readStorage("dashdoor-catalog", demoCatalog).map(normalizeProduct) : []);
-	const [cart, setCart] = useState(() => IS_DEMO ? readStorage("dashdoor-cart", []) : []);
-	const [user, setUser] = useState(() => IS_DEMO ? readStorage("dashdoor-user", null) : null);
-	const [coupon, setCoupon] = useState(() => IS_DEMO ? readStorage("dashdoor-coupon", null) : null);
-	const [giftCard, setGiftCard] = useState(() => IS_DEMO ? readStorage("dashdoor-applied-gift-card", null) : null);
-	const [giftCards, setGiftCards] = useState(() => IS_DEMO ? readStorage("dashdoor-gift-cards", initialDemoGiftCards) : []);
-	const [recommendations, setRecommendations] = useState(() => IS_DEMO ? randomRecommendations(catalog, cart) : []);
+	const [catalog, setCatalog] = useState([]);
+	const [catalogLoading, setCatalogLoading] = useState(true);
+	const [catalogError, setCatalogError] = useState("");
+	const [user, setUser] = useState(null);
+	const [authReady, setAuthReady] = useState(false);
+	const [accountCart, setAccountCart] = useState([]);
+	const [guestState, setGuestState] = useState(readGuestCart);
+	const [coupon, setCoupon] = useState(null);
+	const [giftCard, setGiftCard] = useState(null);
+	const [giftCards, setGiftCards] = useState([]);
 	const [analytics, setAnalytics] = useState(null);
+	const [recommendations, setRecommendations] = useState([]);
 	const [searchValue, setSearchValue] = useState("");
 	const [toast, setToast] = useState(null);
-	const [authReady, setAuthReady] = useState(IS_DEMO);
 	const [isCheckingOut, setIsCheckingOut] = useState(false);
-	const canAccessStudio = authReady && !IS_DEMO && user?.role === "admin";
+	const toastTimer = useRef(null);
+	const catalogRequest = useRef(0);
+	const authGeneration = useRef(0);
+	const cartRequest = useRef(0);
+	const checkoutBusy = useRef(false);
+	const checkoutRetry = useRef(null);
+
+	const guestCart = useMemo(() => {
+		const byId = new Map(catalog.map((product) => [product.id, product]));
+		return guestState.items.flatMap(({ productId, quantity }) => {
+			const product = byId.get(productId);
+			return product ? [{ ...product, quantity }] : [];
+		});
+	}, [catalog, guestState]);
+	const cart = !authReady ? [] : user ? accountCart : guestCart;
+	const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+	const canAccessStudio = authReady && user?.role === "admin";
 
 	const notify = useCallback((message, type = "success") => {
 		window.clearTimeout(toastTimer.current);
 		setToast({ message, type });
 		toastTimer.current = window.setTimeout(() => setToast(null), 3600);
 	}, []);
-
 	useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
+	const loadCatalog = useCallback(async () => {
+		const request = ++catalogRequest.current;
+		setCatalogLoading(true);
+		setCatalogError("");
+		try {
+			const products = normalizeProducts(await storefrontApi.getProducts()).filter(databaseProductId);
+			if (request === catalogRequest.current) setCatalog(products);
+		} catch {
+			if (request === catalogRequest.current) {
+				setCatalog([]);
+				setCatalogError("We couldn't load the store catalog. Please try again.");
+			}
+		} finally {
+			if (request === catalogRequest.current) setCatalogLoading(false);
+		}
+	}, []);
 	useEffect(() => {
-		if (!IS_DEMO) return;
-		window.localStorage.setItem("dashdoor-cart", JSON.stringify(cart));
-	}, [cart]);
+		loadCatalog();
+		return () => { catalogRequest.current += 1; };
+	}, [loadCatalog]);
+
+	const refreshAccountCart = useCallback(async (generation = authGeneration.current) => {
+		const request = ++cartRequest.current;
+		const items = normalizeCart(await storefrontApi.getCart()).filter(databaseProductId);
+		if (generation === authGeneration.current && request === cartRequest.current) setAccountCart(items);
+	}, []);
+
+	const loadAccount = useCallback(async (generation) => {
+		const [, result] = await Promise.allSettled([refreshAccountCart(generation), storefrontApi.getCoupon()]);
+		if (generation !== authGeneration.current) return;
+		const value = result.status === "fulfilled" ? result.value : null;
+		setCoupon(value?.code ? value : null);
+	}, [refreshAccountCart]);
 
 	useEffect(() => {
-		if (!IS_DEMO) return;
-		window.localStorage.setItem("dashdoor-catalog", JSON.stringify(catalog));
-	}, [catalog]);
+		const generation = ++authGeneration.current;
+		const restoreSession = async () => {
+			try {
+				const profile = await storefrontApi.getProfile();
+				if (generation !== authGeneration.current) return;
+				setUser(profile);
+				if (profile) await loadAccount(generation);
+			} catch (error) {
+				if (generation === authGeneration.current && error.status !== 401 && error.status !== 403) {
+					notify("We couldn't load your account. You can still browse and check out as a guest.", "error");
+				}
+			} finally {
+				if (generation === authGeneration.current) setAuthReady(true);
+			}
+		};
+		restoreSession();
+		return () => { authGeneration.current += 1; };
+	}, [loadAccount, notify]);
 
 	useEffect(() => {
-		if (!IS_DEMO) return;
-		if (user) window.localStorage.setItem("dashdoor-user", JSON.stringify(user));
-		else window.localStorage.removeItem("dashdoor-user");
-	}, [user]);
-
-	useEffect(() => {
-		if (!IS_DEMO) return;
-		if (coupon) window.localStorage.setItem("dashdoor-coupon", JSON.stringify(coupon));
-		else window.localStorage.removeItem("dashdoor-coupon");
-	}, [coupon]);
-
-	useEffect(() => {
-		if (!IS_DEMO) return;
-		if (giftCard) window.localStorage.setItem("dashdoor-applied-gift-card", JSON.stringify(giftCard));
-		else window.localStorage.removeItem("dashdoor-applied-gift-card");
-		window.localStorage.setItem("dashdoor-gift-cards", JSON.stringify(giftCards));
-	}, [giftCard, giftCards]);
-
-	const loadCustomerState = useCallback(async () => {
-		const [cartResult, couponResult] = await Promise.allSettled([
-			storefrontApi.getCart(),
-			storefrontApi.getCoupon(),
-		]);
-		if (cartResult.status === "fulfilled") setCart(normalizeCart(cartResult.value));
-		if (couponResult.status === "fulfilled") setCoupon(couponResult.value || null);
+		const sync = () => setGuestState(readGuestCart());
+		const resume = () => {
+			sync();
+			checkoutBusy.current = false;
+			setIsCheckingOut(false);
+		};
+		window.addEventListener("storage", sync);
+		window.addEventListener("pageshow", resume);
+		return () => {
+			window.removeEventListener("storage", sync);
+			window.removeEventListener("pageshow", resume);
+		};
 	}, []);
 
 	useEffect(() => {
-		if (IS_DEMO) return undefined;
+		if (location.pathname !== "/cart" || !authReady) return;
 		let active = true;
-		const bootstrap = async () => {
-			const [productsResult, profileResult] = await Promise.allSettled([
-				storefrontApi.getProducts(),
-				storefrontApi.getProfile(),
-			]);
-
-			if (!active) return;
-			if (productsResult.status === "fulfilled") {
-				const liveProducts = normalizeProducts(productsResult.value).filter(databaseProductId);
-				setCatalog(liveProducts);
-				if (!liveProducts.length) notify("No doors are currently available in the live catalog.", "error");
-			} else {
-				notify("The catalog could not be loaded. Please refresh to try again.", "error");
-			}
-
-			if (profileResult.status === "fulfilled") {
-				setUser(profileResult.value);
-				await loadCustomerState();
-			}
-			if (active) setAuthReady(true);
-		};
-		bootstrap();
-		return () => { active = false; };
-	}, [loadCustomerState, notify]);
-
-	useEffect(() => {
-		if (location.pathname !== "/cart") return undefined;
-		let active = true;
-		const loadRecommendations = async () => {
-			if (IS_DEMO) {
-				setRecommendations(randomRecommendations(catalog, cart));
-				return;
-			}
+		const load = async () => {
+			const rows = user ? accountCart : guestCart;
 			try {
-				const recommended = normalizeProducts(await storefrontApi.getRecommendations()).filter(databaseProductId);
-				const cartIds = new Set(cart.map((item) => item.id));
-				if (active) setRecommendations(recommended.filter((product) => !cartIds.has(product.id)));
+				const suggested = normalizeProducts(await storefrontApi.getRecommendations());
+				const byId = new Map(catalog.map((product) => [product.id, product]));
+				const inCart = new Set(rows.map((item) => item.id));
+				const available = suggested.map((item) => byId.get(item.id)).filter((item) => item && !inCart.has(item.id));
+				if (active) setRecommendations(available.length ? available : randomRecommendations(catalog, rows));
 			} catch {
-				if (active) setRecommendations(randomRecommendations(catalog, cart));
+				if (active) setRecommendations(randomRecommendations(catalog, rows));
 			}
 		};
-		loadRecommendations();
+		load();
 		return () => { active = false; };
-	}, [cart, catalog, location.pathname]);
+	}, [accountCart, guestCart, authReady, catalog, location.pathname, user]);
 
 	useEffect(() => {
-		if (location.pathname !== "/admin" || !canAccessStudio) return undefined;
+		if (location.pathname !== "/admin" || !canAccessStudio) return;
 		let active = true;
-		Promise.allSettled([storefrontApi.getAnalytics(), storefrontApi.getGiftCards()]).then(([analyticsResult, cardsResult]) => {
+		Promise.allSettled([storefrontApi.getAnalytics(), storefrontApi.getGiftCards()]).then(([metrics, cards]) => {
 			if (!active) return;
-			if (analyticsResult.status === "fulfilled") setAnalytics(analyticsResult.value);
+			if (metrics.status === "fulfilled") setAnalytics(metrics.value);
 			else notify("Analytics could not be loaded.", "error");
-			if (cardsResult.status === "fulfilled") setGiftCards(cardsResult.value?.giftCards || cardsResult.value || []);
+			if (cards.status === "fulfilled") setGiftCards(cards.value?.giftCards || cards.value || []);
 		});
 		return () => { active = false; };
 	}, [canAccessStudio, location.pathname, notify, user, catalog]);
 
-	const cartCount = useMemo(() => cart.reduce((sum, item) => sum + item.quantity, 0), [cart]);
-
 	const addToCart = async (product) => {
-		if (IS_DEMO) {
-			setCart((current) => {
-				const existing = current.find((item) => item.id === product.id);
-				return existing
-					? current.map((item) => item.id === product.id ? { ...item, quantity: item.quantity + 1 } : item)
-					: [...current, { ...product, quantity: 1 }];
-			});
-			notify(`${product.name} added to your cart.`);
-			return;
-		}
+		if (!authReady) return notify("Your cart is loading. Try again in a moment.");
+		const id = databaseProductId(product);
+		if (!id) return notify("This door is unavailable to order. Refresh the catalog.", "error");
 		if (!user) {
-			notify("Sign in to keep your cart synced.", "error");
-			navigate("/login", { state: { from: location.pathname } });
-			return;
+			setGuestState(editGuestItem(id, (quantity) => quantity + 1));
+		} else {
+			const generation = authGeneration.current;
+			try { await storefrontApi.addToCart(id); }
+			catch (error) { return notify(error.message, "error"); }
+			try { await refreshAccountCart(generation); }
+			catch { return notify("Item added. Reload to see your updated cart.", "error"); }
 		}
-		const productId = databaseProductId(product);
-		if (!productId) {
-			notify("This door is unavailable to order. Please refresh the catalog.", "error");
-			return;
-		}
-		try {
-			await storefrontApi.addToCart(productId);
-		} catch (error) {
-			notify(error.message, "error");
-			return;
-		}
-		try {
-			setCart(normalizeCart(await storefrontApi.getCart()));
-			notify(`${product.name} added to your cart.`);
-		} catch {
-			notify("Item added, but the cart could not be refreshed. Reload to see it.", "error");
-		}
+		notify(`${product.name} added to your cart.`);
 	};
 
 	const updateQuantity = async (id, quantity) => {
-		if (IS_DEMO) {
-			setCart((current) => quantity <= 0 ? current.filter((item) => item.id !== id) : current.map((item) => item.id === id ? { ...item, quantity } : item));
+		if (!authReady || !Number.isSafeInteger(quantity) || quantity < 0) return;
+		if (!user) {
+			setGuestState(editGuestItem(id, () => quantity));
 			return;
 		}
+		const generation = authGeneration.current;
 		try {
-			await storefrontApi.updateCartQuantity(id, Math.max(0, quantity));
-			setCart(normalizeCart(await storefrontApi.getCart()));
-		} catch (error) {
-			notify(error.message, "error");
-		}
+			await storefrontApi.updateCartQuantity(id, quantity);
+			await refreshAccountCart(generation);
+		} catch (error) { notify(error.message, "error"); }
 	};
 
 	const removeFromCart = async (id) => {
-		if (IS_DEMO) setCart((current) => current.filter((item) => item.id !== id));
+		if (!authReady) return;
+		if (!user) setGuestState(editGuestItem(id, () => 0));
 		else {
+			const generation = authGeneration.current;
 			try {
 				await storefrontApi.removeFromCart(id);
-				setCart(normalizeCart(await storefrontApi.getCart()));
-			} catch (error) {
-					notify(error.message, "error");
-					return;
-				}
-			}
+				await refreshAccountCart(generation);
+			} catch (error) { return notify(error.message, "error"); }
+		}
 		notify("Product removed from your cart.");
 	};
 
 	const applyCoupon = async (code) => {
-		const normalized = code.trim().toUpperCase();
-		if (!normalized) return;
-		if (IS_DEMO) {
-			const earnedCoupon = readStorage("dashdoor-reward-coupon", null);
-			const offers = { DASH10: 10, TRADE15: 15, ...(earnedCoupon?.code ? { [earnedCoupon.code]: earnedCoupon.discountPercentage } : {}) };
-			if (!offers[normalized]) {
-				notify("That coupon is not valid. Try DASH10 in demo mode.", "error");
-				return;
-			}
-			setCoupon({ code: normalized, discountPercentage: offers[normalized] });
-			notify(`${normalized} applied — ${offers[normalized]}% off.`);
-			return;
-		}
-		if (!user) {
-			notify("Sign in before applying an account coupon.", "error");
-			return;
-		}
+		if (!user) return;
 		try {
-			const validated = await storefrontApi.validateCoupon(normalized);
-			setCoupon({ code: validated.code, discountPercentage: validated.discountPercentage });
-			notify(`${validated.code} applied — ${validated.discountPercentage}% off.`);
-		} catch (error) {
-			notify(error.message, "error");
-		}
+			const validated = await storefrontApi.validateCoupon(code.trim().toUpperCase());
+			setCoupon(validated);
+			notify(`${validated.code || code} applied.`);
+		} catch (error) { notify(error.message, "error"); }
 	};
 
 	const applyGiftCard = async (code) => {
-		const normalized = code.trim().toUpperCase();
-		if (!normalized) return;
-		if (IS_DEMO) {
-			const card = giftCards.find((item) => item.code.toUpperCase() === normalized && item.isActive !== false && Number(item.balance) > 0);
-			if (!card) {
-				notify("That gift card is inactive or has no remaining balance. Try DOOR50.", "error");
-				return;
-			}
-			setGiftCard({ code: card.code, balance: Number(card.balance) });
-			notify(`${card.code} has $${Number(card.balance).toFixed(2)} available.`);
-			return;
-		}
-		if (!user) {
-			notify("Sign in before applying a gift card.", "error");
-			return;
-		}
+		if (!user) return;
 		try {
-			const validated = await storefrontApi.validateGiftCard(normalized);
-			setGiftCard({ code: validated.code, balance: Number(validated.balance) });
-			notify(`${validated.code} has $${Number(validated.balance).toFixed(2)} available.`);
-		} catch (error) {
-			notify(error.message, "error");
-		}
+			const card = await storefrontApi.validateGiftCard(code.trim().toUpperCase());
+			setGiftCard({ code: card.code, balance: Number(card.balance) });
+			notify("Gift card applied.");
+		} catch (error) { notify(error.message, "error"); }
 	};
 
 	const checkout = async () => {
-		if (!cart.length) {
-			notify("Your cart is empty.", "error");
-			return;
-		}
+		if (!authReady || checkoutBusy.current) return;
+		if (!cart.length) return notify("Your cart is empty.", "error");
+		checkoutBusy.current = true;
 		setIsCheckingOut(true);
+		const guest = !user;
+		const products = cart.map((item) => ({ productId: databaseProductId(item), quantity: item.quantity }));
+		const payload = { products, couponCode: guest ? null : coupon?.code, giftCardCode: guest ? null : giftCard?.code };
+		const fingerprint = JSON.stringify([guest ? "guest" : user._id || user.id, payload]);
 		try {
-			if (IS_DEMO) {
-				const subtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
-				const previousReward = readStorage("dashdoor-reward-coupon", null);
-				if (previousReward?.code && previousReward.code === coupon?.code) window.localStorage.removeItem("dashdoor-reward-coupon");
-				const rewardCoupon = subtotal > 200 ? { code: `NEXT10-${Math.random().toString(36).slice(2, 7).toUpperCase()}`, discountPercentage: 10 } : null;
-				if (rewardCoupon) window.localStorage.setItem("dashdoor-reward-coupon", JSON.stringify(rewardCoupon));
-				if (giftCard) {
-					const couponPercent = Number(coupon?.discountPercentage || 0);
-					const afterCoupon = subtotal * (1 - couponPercent / 100);
-					const spent = Math.min(Number(giftCard.balance), afterCoupon);
-					setGiftCards((current) => current.map((card) => card.code === giftCard.code ? { ...card, balance: Math.max(0, Number(card.balance) - spent), isActive: Number(card.balance) - spent > 0 } : card));
-				}
-				setCart([]);
-				setCoupon(null);
-				setGiftCard(null);
-				navigate("/purchase-success?demo_paid=1", { state: { order: { orderNumber: `DD-DEMO-${Math.floor(1000 + Math.random() * 8999)}`, paymentStatus: "paid", rewardCoupon } } });
-				return;
+			if (checkoutRetry.current?.fingerprint !== fingerprint) {
+				checkoutRetry.current = { fingerprint, key: checkoutKey() };
 			}
-
-			if (!user) {
-				navigate("/login", { state: { from: "/cart" } });
-				return;
-			}
-
-			const session = await storefrontApi.createCheckoutSession({
-				products: cart.map((item) => ({ productId: item.id, quantity: item.quantity })),
-				couponCode: coupon?.code || null,
-				giftCardCode: giftCard?.code || null,
-			});
-			if (!session?.url) throw new Error("Stripe did not return a checkout URL.");
+			const session = await storefrontApi.createCheckoutSession(payload, { guest, key: checkoutRetry.current.key });
+			if (!session?.id || !session.url) throw new Error("Stripe did not return a checkout link.");
+			if (guest) setGuestState(rememberGuestCheckout(session.id, products));
 			window.location.assign(session.url);
+			checkoutRetry.current = null;
 		} catch (error) {
+			if (error.status >= 400 && error.status < 500) checkoutRetry.current = null;
 			notify(error.message, "error");
-		} finally {
+			checkoutBusy.current = false;
 			setIsCheckingOut(false);
 		}
 	};
 
 	const handleSearch = (value, options = {}) => {
 		setSearchValue(value);
-		if (options.submit === false) return;
-		const trimmed = value.trim();
-		navigate(trimmed ? `/search?q=${encodeURIComponent(trimmed)}` : "/shop");
+		if (options.submit !== false) navigate(value.trim() ? `/search?q=${encodeURIComponent(value.trim())}` : "/shop");
 	};
 
 	const authenticate = async (form, isSignup, destination) => {
-		if (isSignup && form.password !== form.confirmPassword) {
-			notify("Passwords do not match.", "error");
-			return;
-		}
+		if (isSignup && form.password !== form.confirmPassword) return notify("Passwords do not match.", "error");
+		const generation = ++authGeneration.current;
 		try {
-			let nextUser;
-			if (IS_DEMO) {
-				nextUser = {
-					name: isSignup ? form.name : form.email.split("@")[0],
-					email: form.email,
-					role: "customer",
-				};
-			} else {
-				nextUser = await (isSignup ? storefrontApi.signup({ name: form.name, email: form.email, password: form.password }) : storefrontApi.login({ email: form.email, password: form.password }));
-				await loadCustomerState();
-			}
-			setUser(nextUser);
+			const account = await (isSignup ? storefrontApi.signup({ name: form.name, email: form.email, password: form.password })
+				: storefrontApi.login({ email: form.email, password: form.password }));
+			if (generation !== authGeneration.current) return;
+			setUser(account);
+			setAccountCart([]);
+			setGiftCard(null);
+			await loadAccount(generation);
+			if (generation !== authGeneration.current) return;
 			notify(isSignup ? "Welcome to DashDoor." : "Welcome back.");
 			navigate(destination || "/shop");
-		} catch (error) {
-			notify(error.message, "error");
-		}
+		} catch (error) { notify(error.message, "error"); }
+		finally { if (generation === authGeneration.current) setAuthReady(true); }
 	};
 
 	const logout = async () => {
 		try {
-			if (!IS_DEMO) await storefrontApi.logout();
-		} catch (error) {
-			notify(error.message, "error");
-		} finally {
+			await storefrontApi.logout();
+			authGeneration.current += 1;
 			setUser(null);
-			if (!IS_DEMO) {
-				setCart([]);
-				setCoupon(null);
-				setGiftCard(null);
-			}
+			setAccountCart([]);
+			setCoupon(null);
+			setGiftCard(null);
+			setGiftCards([]);
+			setAnalytics(null);
+			setGuestState(readGuestCart());
 			navigate("/");
-		}
+		} catch (error) { notify(error.message, "error"); }
 	};
 
 	const createProduct = async (product) => {
 		try {
-			const demoId = `custom-${Date.now()}`;
-			const created = IS_DEMO
-				? normalizeProduct({ ...product, id: demoId, _id: demoId })
-				: normalizeProduct(await storefrontApi.createProduct(product));
-			if (!IS_DEMO && !databaseProductId(created)) throw new Error("The server did not return the saved product ID. Refresh the catalog.");
-			setCatalog((current) => [created, ...current]);
-			notify(`${created.name} added to the catalog.`);
-			return created;
-		} catch (error) {
-			notify(error.message, "error");
-			throw error;
-		}
+			const saved = normalizeProduct(await storefrontApi.createProduct(product));
+			if (!databaseProductId(saved)) throw new Error("Missing saved product ID. Refresh the catalog.");
+			setCatalog((current) => [saved, ...current]);
+			notify(`${saved.name} added to the catalog.`);
+			return saved;
+		} catch (error) { notify(error.message, "error"); throw error; }
 	};
-
 	const deleteProduct = async (id, product) => {
 		try {
-			if (!IS_DEMO) await storefrontApi.deleteProduct(id);
-			setCatalog((current) => current.filter((item) => item.id !== id));
-			setCart((current) => current.filter((item) => item.id !== id));
+			await storefrontApi.deleteProduct(id);
+			setCatalog((current) => current.filter((row) => row.id !== id));
+			setAccountCart((current) => current.filter((row) => row.id !== id));
 			notify(`${product?.name || "Product"} removed from the catalog.`);
-		} catch (error) {
-			notify(error.message, "error");
-			throw error;
-		}
+		} catch (error) { notify(error.message, "error"); throw error; }
 	};
-
 	const toggleFeaturedProduct = async (id) => {
 		try {
-			if (IS_DEMO) {
-				setCatalog((current) => current.map((item) => item.id === id ? { ...item, isFeatured: !item.isFeatured, badge: item.isFeatured ? "" : "Featured" } : item));
-			} else {
-				const updated = normalizeProduct(await storefrontApi.toggleFeaturedProduct(id));
-				if (!databaseProductId(updated)) throw new Error("The server did not return the updated product ID. Refresh the catalog.");
-				setCatalog((current) => current.map((item) => item.id === id ? updated : item));
-			}
+			const saved = normalizeProduct(await storefrontApi.toggleFeaturedProduct(id));
+			if (!databaseProductId(saved)) throw new Error("Missing updated product ID. Refresh the catalog.");
+			setCatalog((current) => current.map((row) => row.id === id ? saved : row));
 			notify("Featured products updated.");
-		} catch (error) {
-			notify(error.message, "error");
-			throw error;
-		}
+		} catch (error) { notify(error.message, "error"); throw error; }
 	};
-
 	const issueGiftCard = async (payload) => {
 		try {
-			const issued = IS_DEMO
-				? { code: (payload.code || `DD-GIFT-${Math.random().toString(36).slice(2, 8)}`).toUpperCase(), initialBalance: Number(payload.amount), balance: Number(payload.amount), isActive: true, recipientEmail: payload.recipientEmail || "" }
-				: await storefrontApi.issueGiftCard(payload);
+			const issued = await storefrontApi.issueGiftCard(payload);
 			setGiftCards((current) => [issued, ...current]);
-			notify(`${issued.code} issued with a $${Number(issued.balance).toFixed(2)} balance.`);
+			notify(`${issued.code} issued.`);
 			return issued;
-		} catch (error) {
-			notify(error.message, "error");
-			throw error;
-		}
+		} catch (error) { notify(error.message, "error"); throw error; }
 	};
 
-	const paymentVerified = () => {
-		setCart([]);
-		setCoupon(null);
-		setGiftCard(null);
-	};
+	const paymentVerified = useCallback((confirmation) => {
+		if (confirmation.isGuest) setGuestState(finishGuestCheckout(confirmation.sessionId));
+		else {
+			setCoupon(null);
+			setGiftCard(null);
+			refreshAccountCart().catch(() => notify("Order confirmed. Reload to update your cart.", "error"));
+		}
+	}, [notify, refreshAccountCart]);
 
 	return (
 		<div className="app-shell">
@@ -457,14 +356,17 @@ function App() {
 			<main className="site-main" key={location.pathname + location.search}>
 				<Routes>
 					<Route path="/" element={<HomePage products={catalog} onAdd={addToCart} />} />
-					<Route path="/shop" element={<CatalogPage products={catalog} onAdd={addToCart} />} />
-					<Route path="/search" element={<CatalogPage products={catalog} onAdd={addToCart} />} />
-					<Route path="/category/:slug" element={<CatalogPage products={catalog} onAdd={addToCart} />} />
+					<Route path="/shop" element={<CatalogPage products={catalog} onAdd={addToCart} loading={catalogLoading} loadError={catalogError} onRetry={loadCatalog} />} />
+					<Route path="/search" element={<CatalogPage products={catalog} onAdd={addToCart} loading={catalogLoading} loadError={catalogError} onRetry={loadCatalog} />} />
+					<Route path="/category/:slug" element={<CatalogPage products={catalog} onAdd={addToCart} loading={catalogLoading} loadError={catalogError} onRetry={loadCatalog} />} />
 					<Route path="/about" element={<AboutPage />} />
-					<Route path="/cart" element={<CartPage cart={cart} recommendations={recommendations} coupon={coupon} giftCard={giftCard} onUpdateQuantity={updateQuantity} onRemove={removeFromCart} onApplyCoupon={applyCoupon} onApplyGiftCard={applyGiftCard} onCheckout={checkout} onAdd={addToCart} isCheckingOut={isCheckingOut} />} />
+					<Route path="/cart" element={!authReady || (!user && catalogLoading)
+						? <div className="page-container route-loading" role="status"><LoaderCircle className="spin" size={26} /> Loading your cart</div>
+						: !user && catalogError ? <div className="page-container empty-state" role="alert"><p>{catalogError}</p><button type="button" className="button button-primary" onClick={loadCatalog}>Try again</button></div>
+						: <CartPage isGuest={!user} onRemoveCoupon={() => setCoupon(null)} onRemoveGiftCard={() => setGiftCard(null)} cart={cart} recommendations={recommendations} coupon={user ? coupon : null} giftCard={user ? giftCard : null} onUpdateQuantity={updateQuantity} onRemove={removeFromCart} onApplyCoupon={applyCoupon} onApplyGiftCard={applyGiftCard} onCheckout={checkout} onAdd={addToCart} isCheckingOut={isCheckingOut} />} />
 					<Route path="/login" element={<AuthPage mode="login" onAuthenticate={authenticate} />} />
 					<Route path="/signup" element={<AuthPage mode="signup" onAuthenticate={authenticate} />} />
-					<Route path="/admin" element={<AdminAccess authReady={authReady} user={user} canAccessStudio={canAccessStudio}><AdminPage products={catalog} onCreateProduct={createProduct} onDeleteProduct={deleteProduct} onToggleFeatured={toggleFeaturedProduct} analytics={analytics} onIssueGiftCard={issueGiftCard} giftCards={giftCards} isLive={!IS_DEMO} /></AdminAccess>} />
+					<Route path="/admin" element={<AdminAccess authReady={authReady} user={user} canAccessStudio={canAccessStudio}><AdminPage products={catalog} onCreateProduct={createProduct} onDeleteProduct={deleteProduct} onToggleFeatured={toggleFeaturedProduct} analytics={analytics} onIssueGiftCard={issueGiftCard} giftCards={giftCards} isLive /></AdminAccess>} />
 					<Route path="/purchase-success" element={<OrderStatusPage status="success" onVerified={paymentVerified}/>} />
 					<Route path="/purchase-cancel" element={<OrderStatusPage status="cancel"/>} />
 					<Route path="*" element={<NotFoundPage />} />

@@ -20,7 +20,11 @@ async function refreshAccessToken() {
 	}
 
 	const response = await refreshPromise;
-	if (!response.ok) throw new Error("Your session has expired. Please sign in again.");
+	if (!response.ok) {
+		const error = new Error(response.status === 401 ? "Your session has expired. Please sign in again." : "Could not check your store session.");
+		error.status = response.status;
+		throw error;
+	}
 }
 
 export async function apiRequest(path, options = {}, allowRefresh = true) {
@@ -54,8 +58,13 @@ export async function apiRequest(path, options = {}, allowRefresh = true) {
 
 const jsonBody = (payload) => JSON.stringify(payload);
 
+export function checkoutKey() {
+	return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(24)),
+		(byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export const storefrontApi = {
-	getProducts: () => apiRequest("/products"),
+	getProducts: () => apiRequest("/storefront/catalog", {}, false),
 	getFeaturedProducts: () => apiRequest("/products/featured"),
 	getProductsByCategory: (category) => apiRequest(`/products/category/${encodeURIComponent(category)}`),
 	getRecommendations: () => apiRequest("/products/recommendations"),
@@ -77,14 +86,16 @@ export const storefrontApi = {
 	validateCoupon: (code) => apiRequest("/coupons/validate", { method: "POST", body: jsonBody({ code }) }),
 	validateGiftCard: (code) => apiRequest("/gift-cards/validate", { method: "POST", body: jsonBody({ code }) }),
 
-	createCheckoutSession: (payload) =>
-		apiRequest("/payments/create-checkout-session", {
+	createCheckoutSession: (payload, { guest = false, key } = {}) =>
+		apiRequest(guest ? "/payments/guest/create-checkout-session" : "/payments/create-checkout-session", {
 			method: "POST",
-			headers: { "Idempotency-Key": globalThis.crypto?.randomUUID?.() || `checkout-${Date.now()}` },
+			headers: { "Idempotency-Key": key || checkoutKey() },
 			body: jsonBody(payload),
-		}),
-	confirmCheckout: (sessionId) =>
-		apiRequest("/payments/checkout-success", { method: "POST", body: jsonBody({ sessionId }) }),
+		}, !guest),
+	confirmCheckout: (sessionId, guest = false) =>
+		apiRequest(guest ? "/payments/guest/checkout-success" : "/payments/checkout-success", {
+			method: "POST", body: jsonBody({ sessionId }),
+		}, !guest),
 	cancelCheckout: (checkoutAttemptId) =>
 		apiRequest("/payments/cancel", { method: "POST", body: jsonBody({ checkoutAttemptId }) }),
 

@@ -1,143 +1,147 @@
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import Coupon from "../models/coupon.model.js";
-import Order from "../models/order.model.js";
 import { stripe } from "../lib/stripe.js";
+import { CheckoutError, pricedLineItems } from "../services/checkout-products.js";
+import { fulfillPaidSession, isPaid, isStoreSession, receipt } from "../services/record-checkout.js";
 
-export const createCheckoutSession = async (req, res) => {
+const hash = (value) => createHash("sha256").update(value).digest("hex");
+const receiptCookie = (sessionId) => "dd_guest_" + hash(sessionId).slice(0, 24);
+const keyPattern = /^[a-f0-9-]{32,64}$/i;
+
+function storeUrl() {
 	try {
-		const { products, couponCode } = req.body;
-
-		if (!Array.isArray(products) || products.length === 0) {
-			return res.status(400).json({ error: "Invalid or empty products array" });
-		}
-
-		let totalAmount = 0;
-
-		const lineItems = products.map((product) => {
-			const amount = Math.round(product.price * 100); // stripe wants u to send in the format of cents
-			totalAmount += amount * product.quantity;
-
-			return {
-				price_data: {
-					currency: "usd",
-					product_data: {
-						name: product.name,
-						images: [product.image],
-					},
-					unit_amount: amount,
-				},
-				quantity: product.quantity || 1,
-			};
-		});
-
-		let coupon = null;
-		if (couponCode) {
-			coupon = await Coupon.findOne({ code: couponCode, userId: req.user._id, isActive: true });
-			if (coupon) {
-				totalAmount -= Math.round((totalAmount * coupon.discountPercentage) / 100);
-			}
-		}
-
-		const session = await stripe.checkout.sessions.create({
-			payment_method_types: ["card"],
-			line_items: lineItems,
-			mode: "payment",
-			success_url: `${process.env.CLIENT_URL}/purchase-success?session_id={CHECKOUT_SESSION_ID}`,
-			cancel_url: `${process.env.CLIENT_URL}/purchase-cancel`,
-			discounts: coupon
-				? [
-						{
-							coupon: await createStripeCoupon(coupon.discountPercentage),
-						},
-				  ]
-				: [],
-			metadata: {
-				userId: req.user._id.toString(),
-				couponCode: couponCode || "",
-				products: JSON.stringify(
-					products.map((p) => ({
-						id: p._id,
-						quantity: p.quantity,
-						price: p.price,
-					}))
-				),
-			},
-		});
-
-		if (totalAmount >= 20000) {
-			await createNewCoupon(req.user._id);
-		}
-		res.status(200).json({ id: session.id, totalAmount: totalAmount / 100 });
-	} catch (error) {
-		console.error("Error processing checkout:", error);
-		res.status(500).json({ message: "Error processing checkout", error: error.message });
-	}
-};
-
-export const checkoutSuccess = async (req, res) => {
-	try {
-		const { sessionId } = req.body;
-		const session = await stripe.checkout.sessions.retrieve(sessionId);
-
-		if (session.payment_status === "paid") {
-			if (session.metadata.couponCode) {
-				await Coupon.findOneAndUpdate(
-					{
-						code: session.metadata.couponCode,
-						userId: session.metadata.userId,
-					},
-					{
-						isActive: false,
-					}
-				);
-			}
-
-			// create a new Order
-			const products = JSON.parse(session.metadata.products);
-			const newOrder = new Order({
-				user: session.metadata.userId,
-				products: products.map((product) => ({
-					product: product.id,
-					quantity: product.quantity,
-					price: product.price,
-				})),
-				totalAmount: session.amount_total / 100, // convert from cents to dollars,
-				stripeSessionId: sessionId,
-			});
-
-			await newOrder.save();
-
-			res.status(200).json({
-				success: true,
-				message: "Payment successful, order created, and coupon deactivated if used.",
-				orderId: newOrder._id,
-			});
-		}
-	} catch (error) {
-		console.error("Error processing successful checkout:", error);
-		res.status(500).json({ message: "Error processing successful checkout", error: error.message });
-	}
-};
-
-async function createStripeCoupon(discountPercentage) {
-	const coupon = await stripe.coupons.create({
-		percent_off: discountPercentage,
-		duration: "once",
-	});
-
-	return coupon.id;
+		const url = new URL(process.env.CLIENT_URL || (process.env.NODE_ENV !== "production" ? "http://localhost:5173" : ""));
+		if (["https:", "http:"].includes(url.protocol)) return url.href.replace(/\/+$/, "");
+	} catch { /* handled below */ }
+	throw new CheckoutError(503, "The store's checkout return URL is not configured.");
 }
 
-async function createNewCoupon(userId) {
-	await Coupon.findOneAndDelete({ userId });
+async function stripeDiscount(coupon) {
+	const percent = Number(coupon.discountPercentage);
+	if (!(percent > 0 && percent <= 100)) throw new CheckoutError(400, "This coupon has an invalid discount.");
+	// One Stripe coupon for this account coupon, shared by concurrent attempts.
+	const id = "dd_" + hash([coupon._id, coupon.code, percent].join(":"));
+	try {
+		return await stripe.coupons.create({ id, percent_off: percent, duration: "once", max_redemptions: 1 },
+			{ idempotencyKey: "create-" + id });
+	} catch (error) {
+		if (error.code !== "resource_already_exists") throw error;
+		return stripe.coupons.retrieve(id);
+	}
+}
 
-	const newCoupon = new Coupon({
-		code: "GIFT" + Math.random().toString(36).substring(2, 8).toUpperCase(),
-		discountPercentage: 10,
-		expirationDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), // 30 days from now
-		userId: userId,
-	});
+function sendCheckoutError(res, action, error) {
+	if (error instanceof CheckoutError) return res.status(error.status).json({ message: error.message });
+	console.error(action, error.type || error.name, error.code || "", error.message);
+	if (error.type === "StripeAuthenticationError") {
+		return res.status(503).json({ message: "The store's Stripe connection needs attention. No new payment was confirmed." });
+	}
+	if (error.type === "StripeIdempotencyError") {
+		return res.status(409).json({ message: "Your checkout details changed. Review your cart and try again." });
+	}
+	return res.status(502).json({ message: action === "Creating checkout"
+		? "Checkout could not start. Please try again or contact the store."
+		: "We could not confirm the order yet. Check again before placing another order." });
+}
 
-	await newCoupon.save();
+export async function createCheckoutSession(req, res) {
+	try {
+		const guest = !req.user;
+		// Each guest attempt uses a random browser key; the raw key never appears in a receipt URL.
+		const key = req.get("Idempotency-Key") || randomUUID();
+		if (!keyPattern.test(key)) throw new CheckoutError(400, "Invalid checkout request key.");
+		const { products, couponCode, giftCardCode } = req.body || {};
+		if (guest && (couponCode || giftCardCode)) {
+			throw new CheckoutError(400, "Account promotions cannot be used in guest checkout.");
+		}
+		// This supplied payment backend has no gift-card reservation or redemption service.
+		if (giftCardCode) throw new CheckoutError(422, "Remove the gift card before checking out. This store cannot redeem it with Stripe yet.");
 
-	return newCoupon;
+		const lineItems = await pricedLineItems(products);
+		const metadata = { store: "dashdoor-v2", kind: guest ? "guest" : "account" };
+		if (guest) metadata.guestProof = hash("guest-receipt:" + key);
+		else metadata.userId = String(req.user._id);
+		let discounts;
+		if (couponCode) {
+			if (typeof couponCode !== "string") throw new CheckoutError(400, "Invalid coupon.");
+			const coupon = await Coupon.findOne({ userId: req.user._id, code: couponCode.trim().toUpperCase(), isActive: true,
+				expirationDate: { $gt: new Date() } });
+			if (!coupon) throw new CheckoutError(400, "This coupon has expired or is unavailable.");
+			const discount = await stripeDiscount(coupon);
+			if (!discount.valid) throw new CheckoutError(400, "This coupon is no longer available.");
+			metadata.couponCode = coupon.code;
+			discounts = [{ coupon: discount.id }];
+		}
+
+		const base = storeUrl();
+		const session = await stripe.checkout.sessions.create({
+			mode: "payment", payment_method_types: ["card"], line_items: lineItems,
+			success_url: base + "/purchase-success?session_id={CHECKOUT_SESSION_ID}" + (guest ? "&guest=1" : ""),
+			cancel_url: base + "/purchase-cancel",
+			...(req.user?.email ? { customer_email: req.user.email } : {}),
+			...(discounts ? { discounts } : {}), metadata,
+		}, { idempotencyKey: "dd-" + hash((guest ? "guest" : metadata.userId) + ":" + key) });
+
+		if (!session.url) throw new CheckoutError(502, "Stripe did not return a checkout link.");
+		if (guest) {
+			res.cookie(receiptCookie(session.id), key, {
+				httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production",
+				path: "/api/payments/guest", maxAge: 7 * 24 * 60 * 60 * 1000,
+			});
+		}
+		return res.json({ id: session.id, url: session.url, totalAmount: session.amount_total / 100 });
+	} catch (error) {
+		return sendCheckoutError(res, "Creating checkout", error);
+	}
+}
+
+function ownsReceipt(req, session) {
+	if (!isStoreSession(session)) return false;
+	if (session.metadata.kind !== "guest") {
+		return Boolean(req.user && session.metadata.userId === String(req.user._id));
+	}
+	if (req.user) return false;
+	const proof = req.cookies?.[receiptCookie(session.id)];
+	if (!proof || !keyPattern.test(proof) || !/^[0-9a-f]{64}$/.test(session.metadata.guestProof || "")) return false;
+	return timingSafeEqual(Buffer.from(hash("guest-receipt:" + proof), "hex"), Buffer.from(session.metadata.guestProof, "hex"));
+}
+
+export async function checkoutSuccess(req, res) {
+	try {
+		const id = req.body?.sessionId;
+		if (typeof id !== "string" || !/^cs_[A-Za-z0-9_]+$/.test(id) || id.length > 255) {
+			throw new CheckoutError(400, "Invalid checkout confirmation link.");
+		}
+		const session = await stripe.checkout.sessions.retrieve(id);
+		if (!ownsReceipt(req, session)) throw new CheckoutError(403, "Open this receipt in the browser or account used to pay.");
+		if (!isPaid(session)) return res.status(202).json({ success: false, paymentStatus: session.payment_status });
+		const order = await fulfillPaidSession(session);
+		return res.json(await receipt(order, session));
+	} catch (error) {
+		if (error.code === "resource_missing") return res.status(404).json({ message: "This checkout session could not be found." });
+		return sendCheckoutError(res, "Confirming checkout", error);
+	}
+}
+
+export async function paymentWebhook(req, res) {
+	const secret = process.env.STRIPE_WEBHOOK_SECRET;
+	if (!secret) return res.status(503).send("Webhook signing secret is not configured.");
+	let event;
+	try {
+		event = stripe.webhooks.constructEvent(req.body, req.get("stripe-signature"), secret);
+	} catch {
+		return res.status(400).send("Invalid Stripe signature.");
+	}
+	if (["checkout.session.completed", "checkout.session.async_payment_succeeded"].includes(event.type)) {
+		const session = event.data.object;
+		if (isStoreSession(session) && isPaid(session)) {
+			try {
+				await fulfillPaidSession(session);
+			} catch (error) {
+				console.error("Recording paid checkout", error.message);
+				return res.status(500).send("Order recording will be retried.");
+			}
+		}
+	}
+	return res.json({ received: true });
 }
